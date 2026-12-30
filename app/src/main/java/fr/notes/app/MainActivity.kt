@@ -13,6 +13,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -246,6 +247,9 @@ fun PinIcon(pinned: Boolean) = Icon(
     if (pinned) "Désépingler" else "Épingler",
 )
 
+// Durée de l'animation après le glissement, en millisecondes.
+private const val SWIPE_MS = 120
+
 @Composable
 fun SwipeableNote(
     note: Note, left: SwipeAction, right: SwipeAction,
@@ -271,12 +275,18 @@ fun SwipeableNote(
                 val farEnough = abs(offset) > width * 0.4f
                 val flung = abs(velocity) > flingSpeed && velocity * offset > 0
                 if (farEnough || flung) {
-                    // L'action part dès que le doigt est levé, sans attendre d'animation.
                     val action = if (offset > 0) right else left
-                    offset = 0f
+                    // Suppression : la carte sort de l'écran. Épinglage : elle revient en place.
+                    val target = when {
+                        action != SwipeAction.DELETE -> 0f
+                        offset > 0 -> width.toFloat()
+                        else -> -width.toFloat()
+                    }
+                    animate(offset, target, animationSpec = tween(SWIPE_MS)) { value, _ -> offset = value }
                     onAction(action)
+                    offset = 0f
                 } else {
-                    animate(offset, 0f) { value, _ -> offset = value }
+                    animate(offset, 0f, animationSpec = tween(SWIPE_MS)) { value, _ -> offset = value }
                 }
             },
         ),

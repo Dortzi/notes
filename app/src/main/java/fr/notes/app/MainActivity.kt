@@ -19,6 +19,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
@@ -91,9 +93,32 @@ fun NoteList(
         .filter { it.title.contains(query, true) || it.body.contains(query, true) }
         .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.updatedAt })
 
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    if (settingsOpen) AlertDialog(
+        onDismissRequest = { settingsOpen = false },
+        title = { Text("Paramètres") },
+        text = {
+            Row(
+                Modifier.fillMaxWidth().toggleable(
+                    value = vm.doneToBottom, role = Role.Switch,
+                    onValueChange = vm::updateDoneToBottom,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Déplacer les tâches cochées en bas de la liste", Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = vm.doneToBottom, onCheckedChange = null)
+            }
+        },
+        confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Fermer") } },
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("Notes") }, actions = {
+                IconButton(onClick = { settingsOpen = true }) {
+                    Icon(Icons.Default.Settings, "Paramètres")
+                }
                 IconButton(onClick = onTrash) { Icon(Icons.Default.Delete, "Supprimés récemment") }
             })
         },
@@ -224,8 +249,10 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
     }
 
     val onMarkerTap by rememberUpdatedState<(Int) -> Unit> { start ->
-        val text = toggleChecked(value.text, start)
-        update(Edit(text, note.format, value.selection.start), value.selection)
+        val toggled = Edit(toggleChecked(value.text, start), note.format, value.selection.start)
+        val result = if (vm.doneToBottom) sinkDone(toggled, start) else toggled
+        // Si les lignes ont bougé, la sélection est réduite au curseur.
+        update(result, if (result == toggled) value.selection else TextRange(result.cursor))
     }
 
     Scaffold(topBar = {

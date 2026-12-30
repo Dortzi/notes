@@ -1,6 +1,7 @@
 package fr.notes.app
 
 import android.app.Application
+import android.content.Context
 import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,16 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     var notes by mutableStateOf(load())
         private set
+
+    private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var doneToBottom by mutableStateOf(settings.getBoolean("doneToBottom", false))
+        private set
+
+    fun updateDoneToBottom(enabled: Boolean) {
+        doneToBottom = enabled
+        settings.edit().putBoolean("doneToBottom", enabled).apply()
+    }
 
     init { purge() }
 

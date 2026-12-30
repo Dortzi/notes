@@ -64,3 +64,38 @@ fun snapCursor(text: String, cursor: Int): Int {
     val start = lineStart(text, cursor)
     return if (isTaskAt(text, start) && cursor < start + TODO.length) start + TODO.length else cursor
 }
+
+/** Dans la liste (lignes de tâches consécutives) contenant [at], place les tâches cochées en bas. */
+fun sinkDone(edit: Edit, at: Int): Edit {
+    val starts = mutableListOf(0)
+    edit.text.forEachIndexed { i, c -> if (c == '\n') starts.add(i + 1) }
+    fun end(i: Int) = if (i + 1 < starts.size) starts[i + 1] - 1 else edit.text.length
+    fun task(i: Int) = isTaskAt(edit.text, starts[i])
+
+    var first = starts.indexOf(lineStart(edit.text, at))
+    if (first < 0 || !task(first)) return edit
+    var last = first
+    while (first > 0 && task(first - 1)) first--
+    while (last + 1 < starts.size && task(last + 1)) last++
+
+    val (done, todo) = (first..last).partition { edit.text.startsWith(DONE, starts[it]) }
+    val order = todo + done
+    val text = StringBuilder(edit.text.substring(0, starts[first]))
+    val format = edit.format.take(starts[first]).toMutableList()
+    var cursor = edit.cursor
+    order.forEachIndexed { position, line ->
+        // Le curseur suit sa ligne.
+        if (edit.cursor in starts[line]..end(line)) cursor = text.length + edit.cursor - starts[line]
+        text.append(edit.text, starts[line], end(line))
+        format.addAll(edit.format.subList(starts[line], end(line)))
+        if (position < order.lastIndex) {
+            // Les sauts de ligne gardent leur place.
+            val newline = end(first + position)
+            text.append('\n')
+            format.add(edit.format[newline])
+        }
+    }
+    text.append(edit.text, end(last), edit.text.length)
+    format.addAll(edit.format.drop(end(last)))
+    return Edit(text.toString(), format, cursor)
+}

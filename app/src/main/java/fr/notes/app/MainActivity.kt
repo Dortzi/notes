@@ -3,6 +3,8 @@ package fr.notes.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -113,11 +115,20 @@ fun NoteList(
 
     val listState = rememberLazyListState()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        if (it != null) vm.chooseBackupFolder(it)
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) vm.restoreFrom(it)
+    }
     if (settingsOpen) AlertDialog(
         onDismissRequest = { settingsOpen = false },
         title = { Text("Paramètres") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
             SwipeSetting("Glisser vers la gauche", vm.swipeLeft, vm::updateSwipeLeft)
             SwipeSetting("Glisser vers la droite", vm.swipeRight, vm::updateSwipeRight)
             Row(
@@ -131,6 +142,19 @@ fun NoteList(
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = vm.doneToBottom, onCheckedChange = null)
             }
+            HorizontalDivider()
+            Text("Sauvegarde", fontWeight = FontWeight.SemiBold)
+            Text(
+                if (vm.backupFolder == null) "Désactivée. Choisissez un dossier pour l'activer."
+                else "Activée : les notes sont copiées dans $BACKUP_NAME.",
+            )
+            OutlinedButton(onClick = { folderPicker.launch(null) }) {
+                Text(if (vm.backupFolder == null) "Choisir un dossier" else "Changer de dossier")
+            }
+            OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                Text("Récupérer depuis un fichier")
+            }
+            vm.backupStatus?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             }
         },
         confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Fermer") } },

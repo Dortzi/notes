@@ -2,6 +2,10 @@ package fr.notes.app
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class SwipeAction(val label: String) { DELETE("Supprimer"), PIN("Épingler"), NONE("Aucune") }
 
@@ -30,6 +35,12 @@ const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val file = AtomicFile(File(app.filesDir, "notes.json"))
     private val writer = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val resolver = app.contentResolver
+    private val saveCount = AtomicInteger()
+
+    var backupStatus by mutableStateOf<String?>(null)
+        private set
 
     // Vrai si une note enregistrée n'avait pas encore de date de création.
     private var needsSave = false
@@ -58,6 +69,53 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSwipeRight(action: SwipeAction) {
         swipeRight = action
         settings.edit().putString("swipeRight", action.name).apply()
+    }
+
+    var backupFolder by mutableStateOf(loadFolder())
+        private set
+
+    /** Dossier de sauvegarde, seulement si l'application a encore le droit d'y écrire. */
+    private fun loadFolder(): Uri? {
+        val saved = settings.getString("backupFolder", null) ?: return null
+        return resolver.persistedUriPermissions
+            .find { it.uri.toString() == saved && it.isWritePermission }?.uri
+    }
+
+    /** Récupère d'abord la sauvegarde déjà présente, pour ne jamais l'écraser. */
+    fun chooseBackupFolder(folder: Uri) {
+        resolver.takePersistableUriPermission(
+            folder, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+        backupStatus = "Lecture du dossier…"
+        writer.execute {
+            val saved = runCatching {
+                findBackup(resolver, folder)?.let { parse(readText(resolver, it)) } ?: emptyList()
+            }
+            main.post {
+                saved.onSuccess {
+                    backupFolder = folder
+                    settings.edit().putString("backupFolder", folder.toString()).apply()
+                    backupStatus = null
+                    save(merge(notes, it))
+                    purge()
+                }.onFailure {
+                    backupStatus = "Sauvegarde existante illisible : rien n'a été modifié."
+                }
+            }
+        }
+    }
+
+    fun restoreFrom(source: Uri) {
+        writer.execute {
+            val saved = runCatching { parse(readText(resolver, source)) }
+            main.post {
+                saved.onSuccess {
+                    save(merge(notes, it))
+                    purge()
+                    backupStatus = "Notes récupérées."
+                }.onFailure { backupStatus = "Ce fichier n'est pas une sauvegarde lisible." }
+            }
+        }
     }
 
     fun updateDoneToBottom(enabled: Boolean) {
@@ -108,24 +166,38 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun save(list: List<Note>) {
         notes = list
+        val folder = backupFolder
+        val number = saveCount.incrementAndGet()
         writer.execute {
-            val array = JSONArray()
-            list.forEach {
-                array.put(JSONObject()
-                    .put("id", it.id).put("title", it.title).put("body", it.body)
-                    .put("pinned", it.pinned).put("updatedAt", it.updatedAt)
-                    .put("createdAt", it.createdAt)
-                    .put("deletedAt", it.deletedAt ?: JSONObject.NULL)
-                    .put("format", JSONArray(it.format)))
-            }
+            val content = toJson(list)
             val out = file.startWrite()
             try {
-                out.write(array.toString().toByteArray())
+                out.write(content.toByteArray())
                 file.finishWrite(out)
             } catch (e: Exception) {
                 file.failWrite(out)
             }
+            // Pendant la frappe, seule la version la plus récente est copiée dans le dossier.
+            if (folder != null && number == saveCount.get()) {
+                val ok = runCatching { writeBackup(resolver, folder, content) }.isSuccess
+                main.post {
+                    backupStatus = if (ok) null else "La dernière sauvegarde dans le dossier a échoué."
+                }
+            }
         }
+    }
+
+    private fun toJson(list: List<Note>): String {
+        val array = JSONArray()
+        list.forEach {
+            array.put(JSONObject()
+                .put("id", it.id).put("title", it.title).put("body", it.body)
+                .put("pinned", it.pinned).put("updatedAt", it.updatedAt)
+                .put("createdAt", it.createdAt)
+                .put("deletedAt", it.deletedAt ?: JSONObject.NULL)
+                .put("format", JSONArray(it.format)))
+        }
+        return array.toString()
     }
 
     private fun load(): List<Note> {
@@ -134,6 +206,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: java.io.FileNotFoundException) {
             return emptyList()
         }
+        return parse(text)
+    }
+
+    private fun parse(text: String): List<Note> {
         val array = JSONArray(text)
         val now = System.currentTimeMillis()
         return List(array.length()) { i ->

@@ -244,9 +244,11 @@ fun SwipeableNote(
             SwipeToDismissBoxValue.EndToStart -> left
             SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
         }
-        // La carte revient d'abord en place, puis l'action s'applique.
         scope.launch {
-            state.reset()
+            // Suppression : la note disparaît aussitôt. Sinon la carte revient d'abord en place.
+            // snapTo évite qu'une note restaurée reste dans l'état « glissée ».
+            if (action == SwipeAction.DELETE) state.snapTo(SwipeToDismissBoxValue.Settled)
+            else state.reset()
             onAction(action)
         }
     }

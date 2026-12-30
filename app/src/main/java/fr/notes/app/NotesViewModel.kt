@@ -1,0 +1,104 @@
+package fr.notes.app
+
+import android.app.Application
+import android.util.AtomicFile
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+
+data class Note(
+    val id: Long,
+    val title: String = "",
+    val body: String = "",
+    val pinned: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+    val format: List<Int> = emptyList(),
+)
+
+const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
+
+class NotesViewModel(app: Application) : AndroidViewModel(app) {
+    private val file = AtomicFile(File(app.filesDir, "notes.json"))
+    private val writer = Executors.newSingleThreadExecutor()
+
+    var notes by mutableStateOf(load())
+        private set
+
+    init { purge() }
+
+    fun get(id: Long) = notes.find { it.id == id }
+
+    fun create(): Long {
+        val note = Note(id = System.currentTimeMillis())
+        save(notes + note)
+        return note.id
+    }
+
+    fun edit(id: Long, title: String, body: String, format: List<Int>) =
+        change(id) { it.copy(title = title, body = body, format = format, updatedAt = System.currentTimeMillis()) }
+
+    fun togglePin(id: Long) = change(id) { it.copy(pinned = !it.pinned) }
+    fun trash(id: Long) = change(id) { it.copy(deletedAt = System.currentTimeMillis(), pinned = false) }
+    fun restore(id: Long) = change(id) { it.copy(deletedAt = null) }
+    fun deleteForever(id: Long) = save(notes.filterNot { it.id == id })
+
+    fun discardIfBlank(id: Long) {
+        val n = get(id) ?: return
+        if (n.title.isBlank() && n.body.isBlank()) deleteForever(id)
+    }
+
+    fun purge() {
+        val limit = System.currentTimeMillis() - RETENTION_MS
+        val kept = notes.filter { it.deletedAt == null || it.deletedAt > limit }
+        if (kept.size != notes.size) save(kept)
+    }
+
+    private fun change(id: Long, transform: (Note) -> Note) =
+        save(notes.map { if (it.id == id) transform(it) else it })
+
+    private fun save(list: List<Note>) {
+        notes = list
+        writer.execute {
+            val array = JSONArray()
+            list.forEach {
+                array.put(JSONObject()
+                    .put("id", it.id).put("title", it.title).put("body", it.body)
+                    .put("pinned", it.pinned).put("updatedAt", it.updatedAt)
+                    .put("deletedAt", it.deletedAt ?: JSONObject.NULL)
+                    .put("format", JSONArray(it.format)))
+            }
+            val out = file.startWrite()
+            try {
+                out.write(array.toString().toByteArray())
+                file.finishWrite(out)
+            } catch (e: Exception) {
+                file.failWrite(out)
+            }
+        }
+    }
+
+    private fun load(): List<Note> {
+        val text = try {
+            file.readFully().decodeToString()
+        } catch (e: java.io.FileNotFoundException) {
+            return emptyList()
+        }
+        val array = JSONArray(text)
+        return List(array.length()) { i ->
+            val o = array.getJSONObject(i)
+            val codes = o.optJSONArray("format")
+            Note(
+                o.getLong("id"), o.getString("title"), o.getString("body"),
+                o.getBoolean("pinned"), o.getLong("updatedAt"),
+                if (o.isNull("deletedAt")) null else o.getLong("deletedAt"),
+                List(o.getString("body").length) { j -> codes?.optInt(j, DEFAULT_FORMAT) ?: DEFAULT_FORMAT },
+            )
+        }
+    }
+}

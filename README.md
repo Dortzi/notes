@@ -6,3 +6,5 @@
 
 Les notes sont stockées localement dans `notes.json` (stockage privé de l'application).
 La purge des notes supprimées depuis plus de 30 jours a lieu à l'ouverture de l'application.
+
+v2

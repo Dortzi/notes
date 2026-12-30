@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
@@ -185,7 +186,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
     )
     var value by remember(note.id) { mutableStateOf(TextFieldValue(note.body)) }
-    var typing by remember(note.id) { mutableIntStateOf(note.format.lastOrNull() ?: DEFAULT_FORMAT) }
+    var typing by remember(note.id) { mutableIntStateOf(note.format.firstOrNull() ?: DEFAULT_FORMAT) }
     val selection = value.selection
     val selected = if (selection.collapsed) emptyList()
                    else note.format.subList(selection.min, selection.max)
@@ -306,7 +307,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
             }
             FormatBar(
                 active = ::active,
-                size = sizeOf(selected.firstOrNull() ?: typing),
+                sizes = if (selected.isEmpty()) setOf(sizeOf(typing)) else selected.map { sizeOf(it) }.toSet(),
                 onToggle = { flag ->
                     val on = !active(flag)
                     apply { if (on) it or flag else it and flag.inv() }
@@ -408,7 +409,7 @@ fun Viewer(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 fun FormatBar(
     active: (Int) -> Boolean,
-    size: Int,
+    sizes: Set<Int>,
     onToggle: (Int) -> Unit,
     onSize: (Int) -> Unit,
     onAddTodo: () -> Unit,
@@ -424,10 +425,21 @@ fun FormatBar(
             Icon(Icons.Outlined.RadioButtonUnchecked, "Ajouter une tâche")
         }
         Box {
-            TextButton(onClick = { menu = true }) { Text("Taille $size") }
+            TextButton(onClick = { menu = true }) {
+                Text("Taille ${sizes.singleOrNull() ?: "mixte"}")
+            }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                listOf(12, 14, 16, 20, 24, 32).forEach { value ->
-                    DropdownMenuItem(text = { Text("$value") }, onClick = { onSize(value); menu = false })
+                SIZES.forEach { value ->
+                    val current = value in sizes
+                    DropdownMenuItem(
+                        text = { Text("$value", fontWeight = if (current) FontWeight.Bold else null) },
+                        onClick = { onSize(value); menu = false },
+                        modifier = if (current) Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                   else Modifier,
+                        trailingIcon = if (current) {
+                            { Icon(Icons.Default.Check, "Taille actuelle") }
+                        } else null,
+                    )
                 }
             }
         }

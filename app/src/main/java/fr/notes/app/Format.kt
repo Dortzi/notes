@@ -16,6 +16,11 @@ const val UNDERLINE = 4
 const val STRIKE = 8
 const val DEFAULT_FORMAT = 16 shl 8
 
+val SIZES = listOf(64, 48, 32, 24, 20, 16, 14, 12)
+
+// Taille des ronds par rapport au texte de la ligne.
+private const val MARKER_SCALE = 1.4f
+
 fun sizeOf(code: Int) = code shr 8
 fun withSize(code: Int, size: Int) = (code and 0xFF) or (size shl 8)
 
@@ -49,6 +54,10 @@ fun checklist(text: String, format: List<Int>, doneColor: Color): AnnotatedStrin
     val builder = AnnotatedString.Builder(styled(text, format))
     var start = 0
     text.split('\n').forEach { line ->
+        if (line.startsWith(TODO) || line.startsWith(DONE)) builder.addStyle(
+            SpanStyle(fontSize = (sizeOf(format.getOrElse(start) { DEFAULT_FORMAT }) * MARKER_SCALE).sp),
+            start, start + 1,
+        )
         if (line.startsWith(DONE)) builder.addStyle(
             SpanStyle(color = doneColor, textDecoration = TextDecoration.LineThrough),
             start + DONE.length, start + line.length,

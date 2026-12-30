@@ -20,6 +20,7 @@ data class Note(
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
     val format: List<Int> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
@@ -27,6 +28,9 @@ const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val file = AtomicFile(File(app.filesDir, "notes.json"))
     private val writer = Executors.newSingleThreadExecutor()
+
+    // Vrai si une note enregistrée n'avait pas encore de date de création.
+    private var needsSave = false
 
     var notes by mutableStateOf(load())
         private set
@@ -41,7 +45,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         settings.edit().putBoolean("doneToBottom", enabled).apply()
     }
 
-    init { purge() }
+    init {
+        // Enregistre tout de suite les dates ajoutées, pour qu'elles ne changent plus.
+        if (needsSave) save(notes)
+        purge()
+    }
 
     fun get(id: Long) = notes.find { it.id == id }
 
@@ -81,6 +89,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 array.put(JSONObject()
                     .put("id", it.id).put("title", it.title).put("body", it.body)
                     .put("pinned", it.pinned).put("updatedAt", it.updatedAt)
+                    .put("createdAt", it.createdAt)
                     .put("deletedAt", it.deletedAt ?: JSONObject.NULL)
                     .put("format", JSONArray(it.format)))
             }
@@ -101,6 +110,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             return emptyList()
         }
         val array = JSONArray(text)
+        val now = System.currentTimeMillis()
         return List(array.length()) { i ->
             val o = array.getJSONObject(i)
             val codes = o.optJSONArray("format")
@@ -115,11 +125,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 body += line
                 repeat(line.length) { format.add(DEFAULT_FORMAT) }
             }
+            if (!o.has("createdAt")) needsSave = true
             Note(
                 o.getLong("id"), o.getString("title"), body,
                 o.getBoolean("pinned"), o.getLong("updatedAt"),
                 if (o.isNull("deletedAt")) null else o.getLong("deletedAt"),
                 format,
+                createdAt = o.optLong("createdAt", now),
             )
         }
     }

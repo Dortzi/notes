@@ -43,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.ceil
 
 private val colors = lightColorScheme(
@@ -152,7 +155,7 @@ fun NoteList(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             ) {
                 items(shown, key = { it.id }) { n ->
-                    NoteCard(n, onClick = { onOpen(n.id) }) {
+                    NoteCard(n, onClick = { onOpen(n.id) }, extra = "Modifiée le ${formatDate(n.updatedAt)}") {
                         IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
                         IconButton(onClick = { vm.trash(n.id) }) {
                             Icon(Icons.Default.Delete, "Supprimer")
@@ -163,6 +166,9 @@ fun NoteList(
         }
     }
 }
+
+private fun formatDate(time: Long) =
+    SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", Locale.FRANCE).format(Date(time))
 
 @Composable
 fun PinIcon(pinned: Boolean) = Icon(

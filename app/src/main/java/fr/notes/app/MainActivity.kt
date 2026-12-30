@@ -276,12 +276,8 @@ fun SwipeableNote(
                 val flung = abs(velocity) > flingSpeed && velocity * offset > 0
                 if (farEnough || flung) {
                     val action = if (offset > 0) right else left
-                    // Suppression : la carte sort de l'écran. Épinglage : elle revient en place.
-                    val target = when {
-                        action != SwipeAction.DELETE -> 0f
-                        offset > 0 -> width.toFloat()
-                        else -> -width.toFloat()
-                    }
+                    // La carte sort de l'écran, puis l'action s'applique.
+                    val target = if (offset > 0) width.toFloat() else -width.toFloat()
                     animate(offset, target, animationSpec = tween(SWIPE_MS)) { value, _ -> offset = value }
                     onAction(action)
                     offset = 0f

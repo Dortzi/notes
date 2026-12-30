@@ -2,6 +2,7 @@ package fr.notes.app
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -39,6 +40,20 @@ fun styled(text: String, format: List<Int>): AnnotatedString {
             start, end,
         )
         start = end
+    }
+    return builder.toAnnotatedString()
+}
+
+/** Comme [styled], avec les tâches cochées grisées et barrées. */
+fun checklist(text: String, format: List<Int>, doneColor: Color): AnnotatedString {
+    val builder = AnnotatedString.Builder(styled(text, format))
+    var start = 0
+    text.split('\n').forEach { line ->
+        if (line.startsWith(DONE)) builder.addStyle(
+            SpanStyle(color = doneColor, textDecoration = TextDecoration.LineThrough),
+            start + DONE.length, start + line.length,
+        )
+        start += line.length + 1
     }
     return builder.toAnnotatedString()
 }

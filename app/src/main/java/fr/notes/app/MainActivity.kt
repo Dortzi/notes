@@ -6,7 +6,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.TextRange
@@ -137,8 +146,9 @@ fun PinIcon(pinned: Boolean) = Icon(
 
 @Composable
 fun NoteCard(note: Note, onClick: () -> Unit, extra: String? = null, actions: @Composable RowScope.() -> Unit) {
-    val done = note.todos.count { it.checked }
-    val total = note.todos.size
+    val lines = note.body.lines()
+    val done = lines.count { it.startsWith(DONE) }
+    val total = done + lines.count { it.startsWith(TODO) }
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)) {
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
@@ -190,21 +200,31 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
     fun active(flag: Int) =
         if (selected.isEmpty()) typing and flag != 0 else selected.all { it and flag != 0 }
 
-    fun convertCurrentLineToTodo() {
-        val text = value.text
-        val cursor = selection.min.coerceIn(0, text.length)
-        val lineStart = text.substring(0, cursor).lastIndexOf('\n').let { if (it == -1) 0 else it + 1 }
-        val lineEnd = text.indexOf('\n', cursor).let { if (it == -1) text.length else it }
-        val line = text.substring(lineStart, lineEnd)
-        val (start, end) = when {
-            lineEnd < text.length -> lineStart to lineEnd + 1
-            lineStart > 0 -> lineStart - 1 to lineEnd
-            else -> 0 to text.length
-        }
-        val newBody = text.removeRange(start, end)
-        val newFormat = note.format.filterIndexed { index, _ -> index !in start until end }
-        vm.addTodoFromLine(note.id, line, newBody, newFormat)
-        value = TextFieldValue(newBody, TextRange(start.coerceAtMost(newBody.length)))
+    fun update(edit: Edit, selection: TextRange = TextRange(edit.cursor)) {
+        vm.edit(note.id, note.title, edit.text, edit.format)
+        value = TextFieldValue(edit.text, selection)
+    }
+
+    fun toggleTask() = update(
+        toggleTaskLine(Edit(value.text, note.format, value.selection.min), typing)
+    )
+
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    /** Début de la ligne dont le marqueur se trouve sous le doigt, sinon null. */
+    fun markerAt(position: Offset): Int? {
+        val result = layout ?: return null
+        val text = result.layoutInput.text.text
+        val line = result.getLineForVerticalPosition(position.y)
+        val start = result.getLineStart(line)
+        if (start != lineStart(text, start) || !isTaskAt(text, start)) return null
+        val box = result.getBoundingBox(start)
+        return start.takeIf { position.x <= box.right + box.width / 2 }
+    }
+
+    val onMarkerTap by rememberUpdatedState<(Int) -> Unit> { start ->
+        val text = toggleChecked(value.text, start)
+        update(Edit(text, note.format, value.selection.start), value.selection)
     }
 
     Scaffold(topBar = {
@@ -227,26 +247,63 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 placeholder = { Text("Titre") }, textStyle = MaterialTheme.typography.headlineSmall,
                 colors = clear, modifier = Modifier.fillMaxWidth(),
             )
-            TextField(
-                value = value,
-                onValueChange = { new ->
-                    if (new.text != value.text) {
-                        vm.edit(note.id, note.title, new.text,
-                            shiftFormat(value.text, new, note.format, typing))
-                    } else if (new.selection != value.selection) {
-                        val i = (new.selection.min - 1).coerceAtLeast(0)
-                        typing = note.format.getOrElse(i) { typing }
-                    }
-                    value = new
-                },
-                visualTransformation = { text ->
-                    TransformedText(styled(text.text, note.format), OffsetMapping.Identity)
-                },
-                textStyle = LocalTextStyle.current.copy(lineHeight = TextUnit.Unspecified),
-                placeholder = { Text("Écrivez ici") }, colors = clear,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-            TodoList(vm, note)
+            val doneColor = MaterialTheme.colorScheme.onSurfaceVariant
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val minHeight = maxHeight
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = { new ->
+                        if (new.text != value.text) {
+                            val typed = Edit(new.text,
+                                shiftFormat(value.text, new, note.format, typing), new.selection.start)
+                            val result = continueList(value.text, typed, typing)
+                            vm.edit(note.id, note.title, result.text, result.format)
+                            value = if (result == typed) new
+                                    else TextFieldValue(result.text, TextRange(result.cursor))
+                        } else {
+                            var next = new
+                            if (new.selection.collapsed) {
+                                val cursor = snapCursor(new.text, new.selection.start)
+                                next = new.copy(selection = TextRange(cursor))
+                                if (new.selection != value.selection) {
+                                    typing = note.format.getOrElse((cursor - 1).coerceAtLeast(0)) { typing }
+                                }
+                            }
+                            value = next
+                        }
+                    },
+                    onTextLayout = { layout = it },
+                    visualTransformation = { text ->
+                        TransformedText(checklist(text.text, note.format, doneColor), OffsetMapping.Identity)
+                    },
+                    textStyle = LocalTextStyle.current.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = TextUnit.Unspecified,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { field ->
+                        Box {
+                            if (value.text.isEmpty()) Text("Écrivez ici", color = doneColor)
+                            field()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight).padding(16.dp)
+                        .pointerInput(note.id) {
+                            // Intercepte le toucher sur un marqueur avant le champ de texte.
+                            awaitEachGesture {
+                                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                                val start = markerAt(down.position) ?: return@awaitEachGesture
+                                down.consume()
+                                val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                                    ?: return@awaitEachGesture
+                                up.consume()
+                                onMarkerTap(start)
+                            }
+                        },
+                )
+            }
+            }
             FormatBar(
                 active = ::active,
                 size = sizeOf(selected.firstOrNull() ?: typing),
@@ -255,56 +312,8 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                     apply { if (on) it or flag else it and flag.inv() }
                 },
                 onSize = { s -> apply { withSize(it, s) } },
-                onAddTodo = ::convertCurrentLineToTodo,
+                onAddTodo = ::toggleTask,
             )
-        }
-    }
-}
-
-@Composable
-fun TodoList(vm: NotesViewModel, note: Note) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        note.todos.forEach { todo ->
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = { vm.toggleTodo(note.id, todo.id) },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        if (todo.checked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                        contentDescription = if (todo.checked) "Cochée" else "Non cochée",
-                        tint = if (todo.checked) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextField(
-                    value = todo.text,
-                    onValueChange = { vm.editTodo(note.id, todo.id, it) },
-                    placeholder = { Text("Nouvelle tâche", style = MaterialTheme.typography.bodyMedium) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        textDecoration = if (todo.checked) TextDecoration.LineThrough else null,
-                        color = if (todo.checked) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.onSurface,
-                    ),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-                IconButton(
-                    onClick = { vm.deleteTodo(note.id, todo.id) },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(Icons.Default.Close, "Supprimer la tâche", modifier = Modifier.size(18.dp))
-                }
-            }
         }
     }
 }
@@ -386,7 +395,7 @@ fun Viewer(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
         ) {
             Text(note.title.ifBlank { "Sans titre" }, style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(16.dp))
-            Text(styled(note.body, note.format),
+            Text(checklist(note.body, note.format, MaterialTheme.colorScheme.onSurfaceVariant),
                 style = LocalTextStyle.current.copy(lineHeight = TextUnit.Unspecified))
         }
     }

@@ -560,7 +560,7 @@ fun Trash(vm: NotesViewModel, onOpen: (Long) -> Unit, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                Text(if (deleted.isEmpty()) "La corbeille est vide."
+                Text(if (deleted.isEmpty()) "Corbeille vide"
                      else "Les notes sont effacées définitivement après 30 jours.")
             }
             items(deleted, key = { it.id }) { n ->

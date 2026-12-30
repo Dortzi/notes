@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TextRange
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.lazy.LazyColumn
@@ -189,6 +190,23 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
     fun active(flag: Int) =
         if (selected.isEmpty()) typing and flag != 0 else selected.all { it and flag != 0 }
 
+    fun convertCurrentLineToTodo() {
+        val text = value.text
+        val cursor = selection.min.coerceIn(0, text.length)
+        val lineStart = text.substring(0, cursor).lastIndexOf('\n').let { if (it == -1) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', cursor).let { if (it == -1) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+        val (start, end) = when {
+            lineEnd < text.length -> lineStart to lineEnd + 1
+            lineStart > 0 -> lineStart - 1 to lineEnd
+            else -> 0 to text.length
+        }
+        val newBody = text.removeRange(start, end)
+        val newFormat = note.format.filterIndexed { index, _ -> index !in start until end }
+        vm.addTodoFromLine(note.id, line, newBody, newFormat)
+        value = TextFieldValue(newBody, TextRange(start.coerceAtMost(newBody.length)))
+    }
+
     Scaffold(topBar = {
         TopAppBar(
             title = {},
@@ -209,7 +227,6 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 placeholder = { Text("Titre") }, textStyle = MaterialTheme.typography.headlineSmall,
                 colors = clear, modifier = Modifier.fillMaxWidth(),
             )
-            TodoList(vm, note)
             TextField(
                 value = value,
                 onValueChange = { new ->
@@ -229,6 +246,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 placeholder = { Text("Écrivez ici") }, colors = clear,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
+            TodoList(vm, note)
             FormatBar(
                 active = ::active,
                 size = sizeOf(selected.firstOrNull() ?: typing),
@@ -237,6 +255,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                     apply { if (on) it or flag else it and flag.inv() }
                 },
                 onSize = { s -> apply { withSize(it, s) } },
+                onAddTodo = ::convertCurrentLineToTodo,
             )
         }
     }
@@ -286,12 +305,6 @@ fun TodoList(vm: NotesViewModel, note: Note) {
                     Icon(Icons.Default.Close, "Supprimer la tâche", modifier = Modifier.size(18.dp))
                 }
             }
-        }
-        IconButton(
-            onClick = { vm.addTodo(note.id) },
-            modifier = Modifier.padding(start = 4.dp),
-        ) {
-            Icon(Icons.Outlined.RadioButtonUnchecked, "Ajouter une tâche")
         }
     }
 }
@@ -384,13 +397,22 @@ fun Viewer(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-fun FormatBar(active: (Int) -> Boolean, size: Int, onToggle: (Int) -> Unit, onSize: (Int) -> Unit) {
+fun FormatBar(
+    active: (Int) -> Boolean,
+    size: Int,
+    onToggle: (Int) -> Unit,
+    onSize: (Int) -> Unit,
+    onAddTodo: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         listOf(BOLD to "G", ITALIC to "I", UNDERLINE to "S", STRIKE to "ab").forEach { (flag, label) ->
             FilledIconToggleButton(checked = active(flag), onCheckedChange = { onToggle(flag) }) {
                 Text(styled(label, List(label.length) { flag or DEFAULT_FORMAT }))
             }
+        }
+        IconButton(onClick = onAddTodo) {
+            Icon(Icons.Outlined.RadioButtonUnchecked, "Ajouter une tâche")
         }
         Box {
             TextButton(onClick = { menu = true }) { Text("Taille $size") }

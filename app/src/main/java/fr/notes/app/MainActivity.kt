@@ -19,12 +19,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.PushPin as PinOutline
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
@@ -133,12 +135,28 @@ fun PinIcon(pinned: Boolean) = Icon(
 
 @Composable
 fun NoteCard(note: Note, onClick: () -> Unit, extra: String? = null, actions: @Composable RowScope.() -> Unit) {
+    val done = note.todos.count { it.checked }
+    val total = note.todos.size
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)) {
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(note.title.ifBlank { "Sans titre" }, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (note.body.isNotBlank()) Text(note.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (total > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (done == total) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            null, modifier = Modifier.size(14.dp),
+                            tint = if (done == total) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("$done/$total tâche${if (total > 1) "s" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (extra != null) Text(extra, style = MaterialTheme.typography.labelSmall)
             }
             actions()
@@ -190,6 +208,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 placeholder = { Text("Titre") }, textStyle = MaterialTheme.typography.headlineSmall,
                 colors = clear, modifier = Modifier.fillMaxWidth(),
             )
+            TodoList(vm, note)
             TextField(
                 value = value,
                 onValueChange = { new ->
@@ -218,6 +237,62 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 },
                 onSize = { s -> apply { withSize(it, s) } },
             )
+        }
+    }
+}
+
+@Composable
+fun TodoList(vm: NotesViewModel, note: Note) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        note.todos.forEach { todo ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = { vm.toggleTodo(note.id, todo.id) },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        if (todo.checked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = if (todo.checked) "Cochée" else "Non cochée",
+                        tint = if (todo.checked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextField(
+                    value = todo.text,
+                    onValueChange = { vm.editTodo(note.id, todo.id, it) },
+                    placeholder = { Text("Nouvelle tâche", style = MaterialTheme.typography.bodyMedium) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        textDecoration = if (todo.checked) TextDecoration.LineThrough else null,
+                        color = if (todo.checked) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface,
+                    ),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+                IconButton(
+                    onClick = { vm.deleteTodo(note.id, todo.id) },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(Icons.Default.Close, "Supprimer la tâche", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        TextButton(
+            onClick = { vm.addTodo(note.id) },
+            modifier = Modifier.padding(start = 4.dp),
+        ) {
+            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Ajouter une tâche", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

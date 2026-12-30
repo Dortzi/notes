@@ -64,6 +64,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePin(id: Long) = change(id) { it.copy(pinned = !it.pinned) }
     fun trash(id: Long) = change(id) { it.copy(deletedAt = System.currentTimeMillis(), pinned = false) }
+    fun trashAll(ids: Set<Long>) {
+        val now = System.currentTimeMillis()
+        save(notes.map { if (it.id in ids) it.copy(deletedAt = now, pinned = false) else it })
+    }
+    fun emptyTrash() = save(notes.filter { it.deletedAt == null })
     fun restore(id: Long) = change(id) { it.copy(deletedAt = null) }
     fun deleteForever(id: Long) = save(notes.filterNot { it.id == id })
 

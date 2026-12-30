@@ -9,7 +9,11 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
@@ -116,9 +120,31 @@ fun NoteList(
         confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Fermer") } },
     )
 
+    var selectedIds by rememberSaveable { mutableStateOf(longArrayOf()) }
+    // Seules les notes visibles restent sélectionnées (utile pendant une recherche).
+    val selected = shown.map { it.id }.filter { it in selectedIds }.toSet()
+    val selecting = selected.isNotEmpty()
+    fun toggle(id: Long) {
+        selectedIds = (if (id in selected) selected - id else selected + id).toLongArray()
+    }
+    BackHandler(enabled = selecting) { selectedIds = longArrayOf() }
+
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Notes") }, actions = {
+            if (selecting) TopAppBar(
+                title = { Text("${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}") },
+                navigationIcon = {
+                    IconButton(onClick = { selectedIds = longArrayOf() }) {
+                        Icon(Icons.Default.Close, "Annuler la sélection")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { vm.trashAll(selected); selectedIds = longArrayOf() }) {
+                        Icon(Icons.Default.Delete, "Supprimer la sélection")
+                    }
+                },
+            )
+            else TopAppBar(title = { Text("Notes") }, actions = {
                 IconButton(onClick = { settingsOpen = true }) {
                     Icon(Icons.Default.Settings, "Paramètres")
                 }
@@ -126,7 +152,7 @@ fun NoteList(
             })
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onOpen(vm.create()) }) {
+            if (!selecting) FloatingActionButton(onClick = { onOpen(vm.create()) }) {
                 Icon(Icons.Default.Add, "Nouvelle note")
             }
         },
@@ -155,10 +181,19 @@ fun NoteList(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             ) {
                 items(shown, key = { it.id }) { n ->
-                    NoteCard(n, onClick = { onOpen(n.id) }, extra = "Modifiée le ${formatDate(n.updatedAt)}") {
-                        IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
-                        IconButton(onClick = { vm.trash(n.id) }) {
-                            Icon(Icons.Default.Delete, "Supprimer")
+                    NoteCard(
+                        n,
+                        onClick = { if (selecting) toggle(n.id) else onOpen(n.id) },
+                        onLongClick = { toggle(n.id) },
+                        selected = n.id in selected,
+                        extra = "Modifiée le ${formatDate(n.updatedAt)}",
+                    ) {
+                        if (selecting) Checkbox(checked = n.id in selected, onCheckedChange = { toggle(n.id) })
+                        else {
+                            IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
+                            IconButton(onClick = { vm.trash(n.id) }) {
+                                Icon(Icons.Default.Delete, "Supprimer")
+                            }
                         }
                     }
                 }
@@ -176,12 +211,22 @@ fun PinIcon(pinned: Boolean) = Icon(
     if (pinned) "Désépingler" else "Épingler",
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun NoteCard(note: Note, onClick: () -> Unit, extra: String? = null, actions: @Composable RowScope.() -> Unit) {
+fun NoteCard(
+    note: Note, onClick: () -> Unit, extra: String? = null,
+    onLongClick: (() -> Unit)? = null, selected: Boolean = false,
+    actions: @Composable RowScope.() -> Unit,
+) {
     val lines = note.body.lines()
     val done = lines.count { it.startsWith(DONE) }
     val total = done + lines.count { it.startsWith(TODO) }
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clip(CardDefaults.shape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = if (selected) CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)
+                 else CardDefaults.cardColors(),
+    ) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)) {
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(note.title.ifBlank { "Sans titre" }, fontWeight = FontWeight.SemiBold,
@@ -261,6 +306,9 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
         update(result, if (result == toggled) value.selection else TextRange(result.cursor))
     }
 
+    var infoOpen by rememberSaveable { mutableStateOf(false) }
+    if (infoOpen) NoteInfo(note) { infoOpen = false }
+
     Scaffold(topBar = {
         TopAppBar(
             title = {},
@@ -268,6 +316,7 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
             },
             actions = {
+                IconButton(onClick = { infoOpen = true }) { Icon(Icons.Outlined.Info, "Informations") }
                 IconButton(onClick = { vm.togglePin(note.id) }) { PinIcon(note.pinned) }
                 IconButton(onClick = { vm.trash(note.id); onClose() }) {
                     Icon(Icons.Default.Delete, "Supprimer")
@@ -352,16 +401,44 @@ fun Editor(vm: NotesViewModel, note: Note, onClose: () -> Unit) {
     }
 }
 
+@Composable
+fun NoteInfo(note: Note, onClose: () -> Unit) {
+    val lines = if (note.body.isEmpty()) emptyList() else note.body.split('\n')
+    // Les marqueurs de tâche et les retours à la ligne ne sont pas comptés.
+    val texts = lines.map { it.removePrefix(TODO).removePrefix(DONE) }
+    val words = texts.sumOf { line -> line.split(Regex("\\s+")).count { it.isNotEmpty() } }
+    val done = lines.count { it.startsWith(DONE) }
+    val tasks = done + lines.count { it.startsWith(TODO) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Informations") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Créée le ${formatDate(note.createdAt)}")
+                Text("Modifiée le ${formatDate(note.updatedAt)}")
+                Text("Caractères : ${texts.sumOf { it.length }}")
+                Text("Mots : $words")
+                Text("Lignes : ${lines.size}")
+                if (tasks > 0) Text("Tâches cochées : $done sur $tasks")
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Trash(vm: NotesViewModel, onOpen: (Long) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     var toDelete by remember { mutableStateOf<Long?>(null) }
+    var confirmAll by remember { mutableStateOf(false) }
     val deleted = vm.notes.filter { it.deletedAt != null }.sortedByDescending { it.deletedAt }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Supprimés récemment") }, navigationIcon = {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
+        }, actions = {
+            if (deleted.isNotEmpty()) TextButton(onClick = { confirmAll = true }) { Text("Tout supprimer") }
         })
     }) { padding ->
         LazyColumn(
@@ -388,16 +465,25 @@ fun Trash(vm: NotesViewModel, onOpen: (Long) -> Unit, onClose: () -> Unit) {
         }
     }
 
+    if (confirmAll) ConfirmDelete(
+        onCancel = { confirmAll = false },
+        message = "Toutes les notes de la corbeille seront effacées définitivement.",
+    ) { vm.emptyTrash(); confirmAll = false }
+
     toDelete?.let { id ->
         ConfirmDelete(onCancel = { toDelete = null }) { vm.deleteForever(id); toDelete = null }
     }
 }
 
 @Composable
-fun ConfirmDelete(onCancel: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+fun ConfirmDelete(
+    onCancel: () -> Unit,
+    message: String = "Cette note ne pourra pas être récupérée.",
+    onConfirm: () -> Unit,
+) = AlertDialog(
     onDismissRequest = onCancel,
     title = { Text("Supprimer définitivement ?") },
-    text = { Text("Cette note ne pourra pas être récupérée.") },
+    text = { Text(message) },
     confirmButton = { TextButton(onClick = onConfirm) { Text("Supprimer") } },
     dismissButton = { TextButton(onClick = onCancel) { Text("Annuler") } },
 )

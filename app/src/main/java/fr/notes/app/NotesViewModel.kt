@@ -12,6 +12,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
+enum class SwipeAction(val label: String) { DELETE("Supprimer"), PIN("Épingler"), NONE("Aucune") }
+
 data class Note(
     val id: Long,
     val title: String = "",
@@ -39,6 +41,24 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     var doneToBottom by mutableStateOf(settings.getBoolean("doneToBottom", false))
         private set
+
+    var swipeLeft by mutableStateOf(loadSwipe("swipeLeft", SwipeAction.DELETE))
+        private set
+    var swipeRight by mutableStateOf(loadSwipe("swipeRight", SwipeAction.PIN))
+        private set
+
+    private fun loadSwipe(key: String, default: SwipeAction) =
+        SwipeAction.entries.find { it.name == settings.getString(key, null) } ?: default
+
+    fun updateSwipeLeft(action: SwipeAction) {
+        swipeLeft = action
+        settings.edit().putString("swipeLeft", action.name).apply()
+    }
+
+    fun updateSwipeRight(action: SwipeAction) {
+        swipeRight = action
+        settings.edit().putString("swipeRight", action.name).apply()
+    }
 
     fun updateDoneToBottom(enabled: Boolean) {
         doneToBottom = enabled

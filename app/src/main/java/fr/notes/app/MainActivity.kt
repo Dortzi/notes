@@ -51,6 +51,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
+import kotlinx.coroutines.launch
 
 private val colors = lightColorScheme(
     primary = Color(0xFF1F5C4A), onPrimary = Color.White,
@@ -105,6 +106,9 @@ fun NoteList(
         onDismissRequest = { settingsOpen = false },
         title = { Text("Paramètres") },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwipeSetting("Glisser vers la gauche", vm.swipeLeft, vm::updateSwipeLeft)
+            SwipeSetting("Glisser vers la droite", vm.swipeRight, vm::updateSwipeRight)
             Row(
                 Modifier.fillMaxWidth().toggleable(
                     value = vm.doneToBottom, role = Role.Switch,
@@ -115,6 +119,7 @@ fun NoteList(
                 Text("Déplacer les tâches cochées en bas de la liste", Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = vm.doneToBottom, onCheckedChange = null)
+            }
             }
         },
         confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Fermer") } },
@@ -181,18 +186,31 @@ fun NoteList(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             ) {
                 items(shown, key = { it.id }) { n ->
-                    NoteCard(
-                        n,
-                        onClick = { if (selecting) toggle(n.id) else onOpen(n.id) },
-                        onLongClick = { toggle(n.id) },
-                        selected = n.id in selected,
-                        extra = "Modifiée le ${formatDate(n.updatedAt)}",
+                    SwipeableNote(
+                        note = n,
+                        left = if (selecting) SwipeAction.NONE else vm.swipeLeft,
+                        right = if (selecting) SwipeAction.NONE else vm.swipeRight,
+                        onAction = { action ->
+                            when (action) {
+                                SwipeAction.DELETE -> vm.trash(n.id)
+                                SwipeAction.PIN -> vm.togglePin(n.id)
+                                SwipeAction.NONE -> {}
+                            }
+                        },
                     ) {
-                        if (selecting) Checkbox(checked = n.id in selected, onCheckedChange = { toggle(n.id) })
-                        else {
-                            IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
-                            IconButton(onClick = { vm.trash(n.id) }) {
-                                Icon(Icons.Default.Delete, "Supprimer")
+                        NoteCard(
+                            n,
+                            onClick = { if (selecting) toggle(n.id) else onOpen(n.id) },
+                            onLongClick = { toggle(n.id) },
+                            selected = n.id in selected,
+                            extra = "Modifiée le ${formatDate(n.updatedAt)}",
+                        ) {
+                            if (selecting) Checkbox(checked = n.id in selected, onCheckedChange = { toggle(n.id) })
+                            else {
+                                IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
+                                IconButton(onClick = { vm.trash(n.id) }) {
+                                    Icon(Icons.Default.Delete, "Supprimer")
+                                }
                             }
                         }
                     }
@@ -210,6 +228,71 @@ fun PinIcon(pinned: Boolean) = Icon(
     if (pinned) Icons.Filled.PushPin else Icons.Outlined.PinOutline,
     if (pinned) "Désépingler" else "Épingler",
 )
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeableNote(
+    note: Note, left: SwipeAction, right: SwipeAction,
+    onAction: (SwipeAction) -> Unit, content: @Composable () -> Unit,
+) {
+    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.4f })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(state.currentValue) {
+        val action = when (state.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> right
+            SwipeToDismissBoxValue.EndToStart -> left
+            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
+        }
+        // La carte revient d'abord en place, puis l'action s'applique.
+        scope.launch {
+            state.reset()
+            onAction(action)
+        }
+    }
+
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = right != SwipeAction.NONE,
+        enableDismissFromEndToStart = left != SwipeAction.NONE,
+        backgroundContent = {
+            val toRight = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            val action = when (state.dismissDirection) {
+                SwipeToDismissBoxValue.StartToEnd -> right
+                SwipeToDismissBoxValue.EndToStart -> left
+                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+            }
+            if (action != SwipeAction.NONE) Box(
+                Modifier.fillMaxSize().clip(CardDefaults.shape)
+                    .background(
+                        if (action == SwipeAction.DELETE) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer
+                    )
+                    .padding(horizontal = 24.dp),
+                contentAlignment = if (toRight) Alignment.CenterStart else Alignment.CenterEnd,
+            ) {
+                if (action == SwipeAction.DELETE) Icon(Icons.Default.Delete, "Supprimer")
+                else PinIcon(note.pinned)
+            }
+        },
+    ) { content() }
+}
+
+@Composable
+fun SwipeSetting(label: String, action: SwipeAction, onChange: (SwipeAction) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { menu = true }) { Text(action.label) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                SwipeAction.entries.forEach {
+                    DropdownMenuItem(text = { Text(it.label) }, onClick = { onChange(it); menu = false })
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

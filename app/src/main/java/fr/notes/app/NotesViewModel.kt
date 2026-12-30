@@ -56,6 +56,17 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         return todo.id
     }
 
+    fun addTodoFromLine(noteId: Long, text: String, body: String, format: List<Int>) {
+        change(noteId) { n ->
+            n.copy(
+                body = body,
+                format = format,
+                todos = n.todos + TodoItem(text = text),
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
     fun editTodo(noteId: Long, todoId: Long, text: String) =
         change(noteId) { n ->
             n.copy(todos = n.todos.map { if (it.id == todoId) it.copy(text = text) else it },

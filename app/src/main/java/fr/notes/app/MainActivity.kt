@@ -12,6 +12,13 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.layout.*
@@ -51,8 +58,9 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
-import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val colors = lightColorScheme(
     primary = Color(0xFF1F5C4A), onPrimary = Color.White,
@@ -177,49 +185,48 @@ fun NoteList(
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
             if (shown.isEmpty()) {
-                Text(
-                    if (query.isEmpty()) "Aucune note. Touchez + pour en créer une."
-                    else "Aucune note ne correspond.",
-                    Modifier.padding(vertical = 24.dp),
-                )
-            }
-            LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
-            ) {
-                items(shown, key = { it.id }) { n ->
-                    SwipeableNote(
-                        note = n,
-                        left = if (selecting) SwipeAction.NONE else vm.swipeLeft,
-                        right = if (selecting) SwipeAction.NONE else vm.swipeRight,
-                        onAction = { action ->
-                            when (action) {
-                                SwipeAction.DELETE -> vm.trash(n.id)
-                                SwipeAction.PIN -> {
-                                    // Épingler : on affiche le haut de la liste. Désépingler : on ne bouge pas.
-                                    if (!n.pinned) listState.requestScrollToItem(0)
-                                    else listState.requestScrollToItem(
-                                        listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
-                                    )
-                                    vm.togglePin(n.id)
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (query.isEmpty()) "Aucune note" else "Aucune note ne correspond.")
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+                ) {
+                    items(shown, key = { it.id }) { n ->
+                        SwipeableNote(
+                            note = n,
+                            left = if (selecting) SwipeAction.NONE else vm.swipeLeft,
+                            right = if (selecting) SwipeAction.NONE else vm.swipeRight,
+                            onAction = { action ->
+                                when (action) {
+                                    SwipeAction.DELETE -> vm.trash(n.id)
+                                    SwipeAction.PIN -> {
+                                        // Épingler : on affiche le haut de la liste. Désépingler : on ne bouge pas.
+                                        if (!n.pinned) listState.requestScrollToItem(0)
+                                        else listState.requestScrollToItem(
+                                            listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                                        )
+                                        vm.togglePin(n.id)
+                                    }
+                                    SwipeAction.NONE -> {}
                                 }
-                                SwipeAction.NONE -> {}
-                            }
-                        },
-                    ) {
-                        NoteCard(
-                            n,
-                            onClick = { if (selecting) toggle(n.id) else onOpen(n.id) },
-                            onLongClick = { toggle(n.id) },
-                            selected = n.id in selected,
-                            extra = "Modifiée le ${formatDate(n.updatedAt)}",
+                            },
                         ) {
-                            if (selecting) Checkbox(checked = n.id in selected, onCheckedChange = { toggle(n.id) })
-                            else {
-                                IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
-                                IconButton(onClick = { vm.trash(n.id) }) {
-                                    Icon(Icons.Default.Delete, "Supprimer")
+                            NoteCard(
+                                n,
+                                onClick = { if (selecting) toggle(n.id) else onOpen(n.id) },
+                                onLongClick = { toggle(n.id) },
+                                selected = n.id in selected,
+                                extra = "Modifiée le ${formatDate(n.updatedAt)}",
+                            ) {
+                                if (selecting) Checkbox(checked = n.id in selected, onCheckedChange = { toggle(n.id) })
+                                else {
+                                    IconButton(onClick = { vm.togglePin(n.id) }) { PinIcon(n.pinned) }
+                                    IconButton(onClick = { vm.trash(n.id) }) {
+                                        Icon(Icons.Default.Delete, "Supprimer")
+                                    }
                                 }
                             }
                         }
@@ -239,53 +246,60 @@ fun PinIcon(pinned: Boolean) = Icon(
     if (pinned) "Désépingler" else "Épingler",
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwipeableNote(
     note: Note, left: SwipeAction, right: SwipeAction,
     onAction: (SwipeAction) -> Unit, content: @Composable () -> Unit,
 ) {
-    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.4f })
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(state.currentValue) {
-        val action = when (state.currentValue) {
-            SwipeToDismissBoxValue.StartToEnd -> right
-            SwipeToDismissBoxValue.EndToStart -> left
-            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
-        }
-        scope.launch {
-            // Sans animation de retour. snapTo évite aussi qu'une note restaurée reste « glissée ».
-            state.snapTo(SwipeToDismissBoxValue.Settled)
-            onAction(action)
-        }
+    var offset by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    // Un petit coup rapide suffit aussi à déclencher l'action.
+    val flingSpeed = with(LocalDensity.current) { 800.dp.toPx() }
+    val drag = rememberDraggableState { delta ->
+        offset = (offset + delta).coerceIn(
+            if (left == SwipeAction.NONE) 0f else -width.toFloat(),
+            if (right == SwipeAction.NONE) 0f else width.toFloat(),
+        )
     }
 
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromStartToEnd = right != SwipeAction.NONE,
-        enableDismissFromEndToStart = left != SwipeAction.NONE,
-        backgroundContent = {
-            val toRight = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            val action = when (state.dismissDirection) {
-                SwipeToDismissBoxValue.StartToEnd -> right
-                SwipeToDismissBoxValue.EndToStart -> left
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
-            if (action != SwipeAction.NONE) Box(
-                Modifier.fillMaxSize().clip(CardDefaults.shape)
-                    .background(
-                        if (action == SwipeAction.DELETE) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.primaryContainer
-                    )
-                    .padding(horizontal = 24.dp),
-                contentAlignment = if (toRight) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                if (action == SwipeAction.DELETE) Icon(Icons.Default.Delete, "Supprimer")
-                else PinIcon(note.pinned)
-            }
-        },
-    ) { content() }
+    Box(
+        Modifier.onSizeChanged { width = it.width }.draggable(
+            state = drag,
+            orientation = Orientation.Horizontal,
+            enabled = left != SwipeAction.NONE || right != SwipeAction.NONE,
+            onDragStopped = { velocity ->
+                val farEnough = abs(offset) > width * 0.4f
+                val flung = abs(velocity) > flingSpeed && velocity * offset > 0
+                if (farEnough || flung) {
+                    // L'action part dès que le doigt est levé, sans attendre d'animation.
+                    val action = if (offset > 0) right else left
+                    offset = 0f
+                    onAction(action)
+                } else {
+                    animate(offset, 0f) { value, _ -> offset = value }
+                }
+            },
+        ),
+    ) {
+        val action = when {
+            offset > 0 -> right
+            offset < 0 -> left
+            else -> SwipeAction.NONE
+        }
+        if (action != SwipeAction.NONE) Box(
+            Modifier.matchParentSize().clip(CardDefaults.shape)
+                .background(
+                    if (action == SwipeAction.DELETE) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.primaryContainer
+                )
+                .padding(horizontal = 24.dp),
+            contentAlignment = if (offset > 0) Alignment.CenterStart else Alignment.CenterEnd,
+        ) {
+            if (action == SwipeAction.DELETE) Icon(Icons.Default.Delete, "Supprimer")
+            else PinIcon(note.pinned)
+        }
+        Box(Modifier.offset { IntOffset(offset.roundToInt(), 0) }) { content() }
+    }
 }
 
 @Composable

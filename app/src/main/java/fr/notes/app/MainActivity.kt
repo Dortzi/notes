@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -101,6 +102,7 @@ fun NoteList(
         .filter { it.title.contains(query, true) || it.body.contains(query, true) }
         .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.updatedAt })
 
+    val listState = rememberLazyListState()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) AlertDialog(
         onDismissRequest = { settingsOpen = false },
@@ -182,6 +184,7 @@ fun NoteList(
                 )
             }
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             ) {
@@ -193,7 +196,14 @@ fun NoteList(
                         onAction = { action ->
                             when (action) {
                                 SwipeAction.DELETE -> vm.trash(n.id)
-                                SwipeAction.PIN -> vm.togglePin(n.id)
+                                SwipeAction.PIN -> {
+                                    // Épingler : on affiche le haut de la liste. Désépingler : on ne bouge pas.
+                                    if (!n.pinned) listState.requestScrollToItem(0)
+                                    else listState.requestScrollToItem(
+                                        listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                                    )
+                                    vm.togglePin(n.id)
+                                }
                                 SwipeAction.NONE -> {}
                             }
                         },
@@ -245,10 +255,8 @@ fun SwipeableNote(
             SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
         }
         scope.launch {
-            // Suppression : la note disparaît aussitôt. Sinon la carte revient d'abord en place.
-            // snapTo évite qu'une note restaurée reste dans l'état « glissée ».
-            if (action == SwipeAction.DELETE) state.snapTo(SwipeToDismissBoxValue.Settled)
-            else state.reset()
+            // Sans animation de retour. snapTo évite aussi qu'une note restaurée reste « glissée ».
+            state.snapTo(SwipeToDismissBoxValue.Settled)
             onAction(action)
         }
     }

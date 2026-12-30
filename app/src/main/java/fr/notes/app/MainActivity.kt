@@ -287,13 +287,11 @@ fun TodoList(vm: NotesViewModel, note: Note) {
                 }
             }
         }
-        TextButton(
+        IconButton(
             onClick = { vm.addTodo(note.id) },
             modifier = Modifier.padding(start = 4.dp),
         ) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Ajouter une tâche", style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Outlined.RadioButtonUnchecked, "Ajouter une tâche")
         }
     }
 }
